@@ -24,7 +24,7 @@
   }
   /* Juice WRLD theme: deep purple + neon, always dark */
   body.theme-juice {
-    --bg: #0a0612; --glass: rgba(28, 12, 52, .74); --glass-border: rgba(192, 132, 252, .35);
+    --bg: #0a0612; --glass: rgba(40, 17, 74, .72); --glass-border: rgba(192, 132, 252, .3);
     --text: #f5ecff; --muted: #b7a2d8; --accent: #c084fc; --shadow: 0 8px 34px rgba(124, 58, 237, .38);
   }
   * { box-sizing: border-box; -webkit-tap-highlight-color: transparent; }
@@ -77,10 +77,10 @@
   @media (prefers-color-scheme: dark) {
     body.bm-osm .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) saturate(.55) brightness(.82) contrast(.92); }
   }
-  body.bm-juice .leaflet-tile-pane { filter: invert(1) hue-rotate(238deg) saturate(1.5) brightness(.72) contrast(1.05); }
-  body.bm-juice .leaflet-container { background: #0a0612; }
+  body.bm-juice .leaflet-tile-pane { filter: invert(1) hue-rotate(180deg) sepia(.7) hue-rotate(228deg) saturate(1.8) brightness(.66) contrast(.88); }
+  body.bm-juice .leaflet-container { background: #140a26; }
   body.bm-juice #map::after { content: ""; position: absolute; inset: 0; pointer-events: none; z-index: 450;
-    background: radial-gradient(ellipse at 50% 42%, transparent 55%, rgba(88, 28, 170, .38) 100%); }
+    background: radial-gradient(ellipse at 50% 42%, transparent 55%, rgba(110, 44, 200, .26) 100%); }
 
   /* Location gate */
   #gate { position: absolute; z-index: 2000; left: 14px; right: 14px; top: calc(80px + calc(env(safe-area-inset-top, 0px) / .75));
@@ -596,7 +596,14 @@
     document.getElementById("r1").textContent = a; document.getElementById("r2").textContent = b || "";
     var e = document.getElementById("lim"); e.style.display = l ? "flex" : "none"; e.textContent = l || ""; e.classList.toggle("over", !!l && mph > l + 2);
   }
-  function speak(t) { try { var u = new SpeechSynthesisUtterance(t); u.lang = navigator.language || "en-US"; speechSynthesis.cancel(); speechSynthesis.speak(u); } catch (e) {} }
+  function speak(t) {
+    try {
+      if (navigator.audioSession) navigator.audioSession.type = "ambient";   // mix with Spotify instead of interrupting it
+      var was = spPlaying, u = new SpeechSynthesisUtterance(t); u.lang = navigator.language || "en-US";
+      u.onend = u.onerror = function () { if (was) setTimeout(spResume, 600); };   // backup: restart Spotify if it still got paused
+      speechSynthesis.cancel(); speechSynthesis.speak(u);
+    } catch (e) {}
+  }
   function vbtn() { document.getElementById("voice").classList.toggle("on", !!prefs.voice); }
   async function awake() {
     try {
@@ -740,13 +747,13 @@
   document.addEventListener("visibilitychange", awake);
 
   // ---------- Now playing (Spotify Web API) ----------
-  var SP_REDIRECT = location.origin + location.pathname, spTok = null;
+  var SP_REDIRECT = location.origin + location.pathname, spTok = null, spPlaying = false;
   function b64u(b) { return btoa(String.fromCharCode.apply(null, new Uint8Array(b))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); }
   async function spConnect() {
     var cid = lsGet("flockmap.spid", ""); if (!cid) return;
     var v = b64u(crypto.getRandomValues(new Uint8Array(32))); lsSet("flockmap.spv", v);
     var ch = b64u(await crypto.subtle.digest("SHA-256", new TextEncoder().encode(v)));
-    location.href = "https://accounts.spotify.com/authorize?response_type=code&client_id=" + encodeURIComponent(cid) + "&scope=" + encodeURIComponent("user-read-currently-playing user-read-playback-state") +
+    location.href = "https://accounts.spotify.com/authorize?response_type=code&client_id=" + encodeURIComponent(cid) + "&scope=" + encodeURIComponent("user-read-currently-playing user-read-playback-state user-modify-playback-state") +
       "&redirect_uri=" + encodeURIComponent(SP_REDIRECT) + "&code_challenge_method=S256&code_challenge=" + ch;
   }
   async function spToken(body) {
@@ -759,7 +766,14 @@
     try {
       if (!spTok || spTok.e < Date.now()) await spToken({ grant_type: "refresh_token", refresh_token: rt });
       var r = await fetch("https://api.spotify.com/v1/me/player/currently-playing", { headers: { Authorization: "Bearer " + spTok.a } });
-      if (r.status === 200) { var j = await r.json(); el.textContent = j.item && j.is_playing ? "♪ " + j.item.name + " — " + j.item.artists.map(function (a) { return a.name; }).join(", ") : ""; } else el.textContent = "";
+      if (r.status === 200) { var j = await r.json(); spPlaying = !!(j.item && j.is_playing); el.textContent = j.item && j.is_playing ? "♪ " + j.item.name + " — " + j.item.artists.map(function (a) { return a.name; }).join(", ") : ""; } else { spPlaying = false; el.textContent = ""; }
+    } catch (e) {}
+  }
+  async function spResume() {
+    try {
+      await spPoll(); if (spPlaying || !spTok) return;
+      await fetch("https://api.spotify.com/v1/me/player/play", { method: "PUT", headers: { Authorization: "Bearer " + spTok.a } });
+      setTimeout(spPoll, 1500);
     } catch (e) {}
   }
   var spQ = new URLSearchParams(location.search);
